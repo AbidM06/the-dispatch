@@ -197,6 +197,41 @@ describe("top story — does not repeat the previous card's story without someth
   });
 });
 
+describe("a refused card still shows what the attempt cost (owner, 2026-12-10)", () => {
+  test("refused after the writer ran (repeat story) → the 503 carries the attempt's receipt", async () => {
+    const top = (sel) => writerMessage({ extra: { selection: sel } });
+    const app = setup({ writers: [
+      top({ ref: "N1", reason: "explains the oil move", basedOn: ["N1", "M:BRENT"] }),
+      top({ ref: "N1", reason: "still the story", basedOn: ["N1"], newDevelopment: null }),
+    ] });
+    expect((await make(app, { top: true })).status).toBe(200);
+    const again = await make(app, { top: true });
+    expect(again.status).toBe(503);
+    expect(again.body.available).toBe(false);
+    const cost = again.body.cost;
+    expect(cost).toBeTruthy();
+    expect(cost.calls).toBe(1);                                 // the writer ran; gate B never did
+    expect(Object.keys(cost.byRole)).toEqual(["newscard"]);
+    expect(cost.webSearches).toBe(2);
+    expect(cost.totalUSD).toBeGreaterThan(0);
+  });
+
+  test("refused before any AI call → no cost field (nothing was spent)", async () => {
+    const app = setup();
+    process.env.LOW_COST_MODE = "true";
+    const res = await make(app);
+    delete process.env.LOW_COST_MODE;
+    expect(res.status).toBe(503);
+    expect(res.body).not.toHaveProperty("cost");
+    expect(anthropicBodies).toHaveLength(0);
+  });
+
+  test("the client shows the attempt's receipt inside the unavailable box", () => {
+    const html = fs.readFileSync(path.join(__dirname, "../client/index.html"), "utf8");
+    expect(html).toMatch(/RpCostReceipt\(newsCardUnavailable\.cost, 'COST OF THIS ATTEMPT'\)/);
+  });
+});
+
 describe("13. no timer, scheduler or page-load call for news cards", () => {
   const read = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
 

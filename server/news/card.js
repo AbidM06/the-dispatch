@@ -209,7 +209,16 @@ async function buildCard({ headlines = [], calendar = [], focusId = null, top = 
   if (!top && !focusRef) throw unavailable("That headline is no longer in the current news feed — reload News and try again.", 404);
 
   const receipt = aiCost.newReceipt();
-  return transport.runWithContext({ receipt }, async () => {
+  try {
+    return await writeAndCheck();
+  } catch (err) {
+    // Refused after an AI call already ran (e.g. a repeated top story, unreadable JSON): that call
+    // was billed, so the refusal carries what it cost — the spend is never invisible.
+    if (receipt.calls > 0) err.receipt = aiCost.finalizeReceipt(receipt);
+    throw err;
+  }
+
+  function writeAndCheck() { return transport.runWithContext({ receipt }, async () => {
     // 1. writer
     let out;
     const system = WRITER_SYSTEM.replace("<SELECTION>", top ? SELECTION_FIELD : "");
@@ -308,7 +317,7 @@ async function buildCard({ headlines = [], calendar = [], focusId = null, top = 
     } catch (err) {
       throw unavailable(`The card was written but could not be saved (${err.message}), so it is not shown.`, 500);
     }
-  });
+  }); }
 }
 
 module.exports = { buildCard, _internal: { whatMoved, whatToWatch, repeatsWithoutNews, writerPrompt, isTransient } };

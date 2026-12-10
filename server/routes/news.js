@@ -41,42 +41,56 @@ function economicPart(daysAhead) {
 
 function now() { return new Date().toISOString(); }
 
-function envelope(data, source = "live", stale = false) {
-  return { source, fetchedAt: now(), stale, data };
+/** `fetchedAt` is when the data was fetched from the provider when known (a cached answer keeps
+ *  its original time); otherwise the time of this response. */
+function envelope(data, source = "live", stale = false, fetchedAt = null) {
+  return { source, fetchedAt: fetchedAt || now(), stale, data };
 }
 
-async function resolveWithFallback(cacheKey, fetchFn, ttlMs, fallback) {
+// The REFRESH button may force a new fetch, but not more than once a minute (Finnhub's free tier
+// is rate-limited; repeated clicks would otherwise each cost a call).
+const MIN_FORCED_REFRESH_MS = 60 * 1000;
+
+async function resolveWithFallback(cacheKey, fetchFn, ttlMs, fallback, { force = false } = {}) {
   const cached = cache.getWithMeta(cacheKey);
-  if (cached && !cached.stale) return { data: cached.value, source: "cache", stale: false };
+  const age = cached ? Date.now() - Date.parse(cached.fetchedAt) : Infinity;
+  const forceNow = force && age >= MIN_FORCED_REFRESH_MS;
+  if (cached && !cached.stale && !forceNow) return { data: cached.value, source: "cache", stale: false, fetchedAt: cached.fetchedAt };
   try {
     const fresh = await fetchFn();
     cache.set(cacheKey, fresh, ttlMs);
-    return { data: fresh, source: "live", stale: false };
+    return { data: fresh, source: "live", stale: false, fetchedAt: cache.getWithMeta(cacheKey).fetchedAt };
   } catch (err) {
     console.warn(`[news] fetch failed (${cacheKey}):`, err.message);
-    if (cached) return { data: cached.value, source: "cache", stale: true };
-    return { data: fallback, source: "seeded", stale: true };
+    // A failed forced refresh keeps the previous data with its REAL fetch time — never relabelled as new.
+    if (cached) return { data: cached.value, source: "cache", stale: cached.stale, fetchedAt: cached.fetchedAt, ...(forceNow ? { refreshFailed: err.message } : {}) };
+    return { data: fallback, source: "seeded", stale: true, fetchedAt: null };
   }
 }
 
 // GET /api/news
 router.get("/", async (req, res) => {
-  const { data: headlines, source, stale } = await resolveWithFallback(
+  const force = req.query.refresh === "1" || req.query.refresh === "true";   // the REFRESH button
+  const { data: headlines, source, stale, fetchedAt, refreshFailed } = await resolveWithFallback(
     "news:market",
     () => finnhub.getMarketNews("general", 12),
     finnhub.TTL_NEWS_MS,
-    []
+    [],
+    { force }
   );
 
   const econ = economicPart(30);
 
-  res.json(envelope({
-    headlines,
-    economicCalendar: econ.events,
-    econCalendarSource: econ.source,
-    ...(econ.note ? { econCalendarNote: econ.note } : {}),
-    configured: finnhub.isConfigured(),
-  }, source, stale));
+  res.json({
+    ...envelope({
+      headlines,
+      economicCalendar: econ.events,
+      econCalendarSource: econ.source,
+      ...(econ.note ? { econCalendarNote: econ.note } : {}),
+      configured: finnhub.isConfigured(),
+    }, source, stale, fetchedAt),
+    ...(refreshFailed ? { refreshFailed } : {}),
+  });
 });
 
 // GET /api/news/calendar  — must be BEFORE /:ticker
@@ -135,12 +149,13 @@ router.post("/card", requireWriteAuth, async (req, res) => {
     const card = await newsCard.buildCard({ headlines, calendar: currentCalendar(), focusId: headlineId, top });
     res.json({ card });
   } catch (err) {
+    const cost = err.receipt ? { cost: err.receipt } : {};   // what a refused attempt already spent
     if (err.unavailable) {
       return err.status === 404 ? res.status(404).json({ error: err.message })
-        : res.status(err.status || 503).json({ available: false, reason: err.message, at: new Date().toISOString() });
+        : res.status(err.status || 503).json({ available: false, reason: err.message, at: new Date().toISOString(), ...cost });
     }
     console.error("[news-card]", err);
-    res.status(503).json({ available: false, reason: "The news card could not be built: " + err.message, at: new Date().toISOString() });
+    res.status(503).json({ available: false, reason: "The news card could not be built: " + err.message, at: new Date().toISOString(), ...cost });
   }
 });
 

@@ -2070,7 +2070,7 @@ function App() {
   const [newsCards, setNewsCards]           = useState([]);
   const [newsCardOpen, setNewsCardOpen]     = useState(null);   // id of the open card
   const [newsCardBusy, setNewsCardBusy]     = useState(null);   // 'top' | headline id while writing
-  const [newsCardUnavailable, setNewsCardUnavailable] = useState(null);   // 503 reason
+  const [newsCardUnavailable, setNewsCardUnavailable] = useState(null);   // { reason, cost? } from a 503
   const [ideaOpen, setIdeaOpen]       = useState(null);   // id of expanded card
   const [ideaShowAll, setIdeaShowAll] = useState({});
   // Journal (stage 1). Pitch mode and sealed ideas persist per browser.
@@ -2381,14 +2381,16 @@ function App() {
   }
 
   // ── NEWS: load market news + calendar ──────────────────────────────────────
-  async function loadNews() {
+  // force = the REFRESH button: ask the server for new headlines (free; at most once a minute).
+  async function loadNews(force) {
     setNewsLoading(true);
     try {
       const [marketResp, calendarResp] = await Promise.all([
-        apiFetch('/api/news'),
+        apiFetch('/api/news' + (force ? '?refresh=1' : '')),
         apiFetch('/api/news/calendar'),
       ]);
-      setNews({ market: marketResp.data, calendar: calendarResp.data, fetchedAt: marketResp.fetchedAt, source: marketResp.source });
+      setNews({ market: marketResp.data, calendar: calendarResp.data, fetchedAt: marketResp.fetchedAt, source: marketResp.source, stale: marketResp.stale });
+      if (marketResp.refreshFailed) showToast('Headlines could not be refreshed (' + marketResp.refreshFailed + ') — showing the ones fetched earlier', 'error');
     } catch (err) {
       showToast('News error: ' + err.message, 'error');
     }
@@ -2422,7 +2424,7 @@ function App() {
       setNewsCardOpen(resp.card.id);
       loadBudgetStatus();
     } catch (err) {
-      if (err.payload && err.payload.available === false) setNewsCardUnavailable(err.payload.reason || 'The news card could not be written.');
+      if (err.payload && err.payload.available === false) setNewsCardUnavailable({ reason: err.payload.reason || 'The news card could not be written.', cost: err.payload.cost || null });
       else showToast('News card failed: ' + err.message, 'error');
       loadBudgetStatus();
     }
@@ -6668,7 +6670,8 @@ function App() {
         React.createElement('span', { className: 'spin' }, '↻'), ' Writing a card for the selected headline…'),
       newsCardUnavailable && React.createElement('div', { className: 'rp-unavailable', style: { padding: '22px 16px' }, 'data-ncd': 'unavailable' },
         React.createElement('div', { className: 'rp-unavail-hd' }, 'NEWS CARD UNAVAILABLE'),
-        React.createElement('div', { className: 'rp-unavail-reason' }, newsCardUnavailable),
+        React.createElement('div', { className: 'rp-unavail-reason' }, newsCardUnavailable.reason),
+        newsCardUnavailable.cost && RpCostReceipt(newsCardUnavailable.cost, 'COST OF THIS ATTEMPT'),
         React.createElement('div', { className: 'rp-unavail-note' }, 'No placeholder card is shown — a card with invented content would look like a real one.')),
       newsCards.length === 0 && !newsCardBusy && React.createElement('div', { className: 'idc-sub', style: { padding: '8px 0' } }, 'No news cards yet.'),
       newsCards.map(NewsCardItem)
@@ -6862,10 +6865,13 @@ function App() {
 
       React.createElement('div', { style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12} },
         React.createElement('div', { style:{fontFamily:'var(--mono)',fontSize:9,fontWeight:700,color:'var(--steel)',letterSpacing:'0.1em'} },
-          'LIVE MARKET INTELLIGENCE  ·  ' + (news ? (news.source || 'FINNHUB').toUpperCase() + ' · ' + (news.fetchedAt ? new Date(news.fetchedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) : '') : 'NOT LOADED')
+          'LIVE MARKET INTELLIGENCE  ·  ' + (news
+            ? 'FINNHUB' + (news.fetchedAt && news.source !== 'seeded' ? ' · ' + 'FETCHED ' + new Date(news.fetchedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) : ' · NOT AVAILABLE') + (news.stale && news.source !== 'seeded' ? ' · STALE' : '')
+            : 'NOT LOADED')
         ),
         React.createElement('div', { style:{display:'flex',gap:8} },
-          React.createElement('button', { className:'btn', style:{fontSize:9}, onClick: loadNews, disabled: newsLoading },
+          React.createElement('button', { className:'btn', style:{fontSize:9}, onClick: () => loadNews(true), disabled: newsLoading,
+            title: 'Fetch the latest headlines from Finnhub (free; at most once a minute)' },
             newsLoading ? '◌' : 'REFRESH'
           )
         )
