@@ -43,7 +43,7 @@ Working and merged (PR #4, 2026-09-28):
 |---|---|---|---|
 | Date-proof the last fixed-date Journal test (CI red) + News REFRESH really refetches with an honest 'FETCHED' time + a refused news card shows what the attempt cost | Claude | `claude/jolly-wozniak-9gxprs` | PR #21 open (draft); 652 tests pass. Needs Codex review, then owner merge + `git pull` + Mac restart |
 | WO-02 cleanup: remove the UMUSHROOM view, the equity AMD box, and named-bank personas in prompts (D-37, D-40) | Claude Sonnet 5.5 (builder, D-42), checked by the overseer | `claude/admiring-ritchie-t8j3dv` | **Merged** (PR #18, 2026-11-15; Codex found no issues). Owner to `git pull` + restart the Mac |
-| WO-03 news card: full spec in `docs/WORK_ORDERS.md` (D-41, D-43) | Claude Opus 5.5 (builder), checked by the overseer | `claude/admiring-ritchie-t8j3dv` | **Built**, PR open (draft); 639 tests pass. Needs Codex review, then owner merge + `git pull` + Mac restart. **Never run against the live AI**: the owner presses EXPLAIN on one headline on the Mac and reports the card and its receipt. The Morning Bulletin stays until then (D-41) |
+| WO-03 news card: full spec in `docs/WORK_ORDERS.md` (D-41, D-43) | Claude Opus 5.5 (builder), checked by the overseer | `claude/admiring-ritchie-t8j3dv` | **Merged** (PR #19, 2026-11-15; Codex found no issues on the third round). **Never run against the live AI**: the owner updates the Mac, presses EXPLAIN on one headline and reports the card and its receipt. The Morning Bulletin stays until then (D-41) |
 | **Evidence-gate programme** (D-33 to D-39): plan, decisions and work orders in `docs/WORK_ORDERS.md` | Claude (overseer) | — | PR #16 merged. The follow-up docs PR #17 (`claude/bold-babbage-isrzsv`) is contained in the WO-02 branch: merging the WO-02 PR also lands it |
 | WO-01 integrity fixes: 3 date-dependent tests, revision relabel → `REVISED_UNCHECKED`, pre-filled report templates, Events/Risk 'exactly N' quotas | Claude Opus 5.5 (builder) | `claude/integrity-fixes` | Merged (PR #15, 2026-11-15); overseer re-ran `npm test` on `main`: 618 pass. Owner to `git pull` + restart the Mac, then press REFRESH RISK |
 | Research uses current prices: refresh before each report, newest source wins, STALE flags (D-20) | Claude | `claude/fresh-report-data` | Merged (PR #11, 2026-09-30) |
@@ -67,6 +67,14 @@ Working and merged (PR #4, 2026-09-28):
 ## 3. Next up (agreed with the owner, not started)
 
 In the owner's order of interest. **Propose and confirm before building each one.**
+
+**Update 2026-12-10:** step (1) below is done: the owner ran a real news card on the Mac (it worked, showed its receipt, 17 s, 0 web searches). **Next, in order:** (a) propose the Morning Bulletin removal (owner chose it as next; a small deletion PR, to be proposed and approved before building); (b) **WO-04 PR 1** (pipeline + rates report), now fully specified in `docs/WORK_ORDERS.md` with the owner's choices (D-46): tests first by an overseer session, build in a separate session, cold review in a third (D-45); (c) owner runs one real rates report → the overseer writes the PR 2 field table → WO-04 PR 2; then WO-06 Part A, WO-06 Part B and WO-05 as below.
+
+**Order from 2026-11-15 (evening), set by the overseer at the owner's request (D-44, D-45):**
+(1) the owner runs one real news card on the Mac and reports the receipt → fix what it shows; (2) remove the Morning Bulletin (D-35, D-41);
+(3) WO-06 Part A, credit data in Markets (free, no AI); (4) WO-04, research on the evidence gate; (5) WO-06 Part B, the credit report type;
+(6) WO-05. **The overseer model will change** (Fable → Opus 5.5) when the owner's allowance runs out: read "When the overseer changes model" in
+`docs/WORK_ORDERS.md` before overseeing anything. WO-04, WO-06 Part B and WO-05 still need their full work orders written — start a FRESH session for each.
 
 **From 2026-11-15 the agreed order is the evidence-gate programme in `docs/WORK_ORDERS.md`** (D-35): WO-01 integrity fixes → WO-02 remove UMUSHROOM → WO-03 news card (replaces the Morning Bulletin) → WO-04 research on the same gate → WO-05 scoring, lessons ledger and the record. Items below that it does not cover (prediction-market charts, idea card format) wait behind it. Journal stage 3 (item 1) is folded into WO-05.
 
@@ -174,7 +182,15 @@ In the owner's order of interest. **Propose and confirm before building each one
   - `GET /api/news?refresh=1` (REFRESH) refetches Finnhub unless the headlines are under 60 s old; `fetchedAt` is the real fetch time (a cached answer keeps it); a failed forced refresh serves the old headlines with their old time plus `refreshFailed` (toast). Label: "FINNHUB · FETCHED hh:mm" (+ STALE). The news card reads the same cache, so it sees refreshed headlines.
   - A refusal after an AI call carries `cost` (the attempt's receipt); the unavailable box shows "COST OF THIS ATTEMPT". 9 new tests (`tests/newsRefresh.test.js`, 3 in `newsCardTransport.test.js`), all failing first.
   - Browser check (headless Chromium, real server, fixture headlines and a fixture 503 with fixture cost figures, day + night): label, `refresh=1` request and the receipt in the box; no page errors. Not verified against live Finnhub.
-- Owner chose for WO-04 (full order still to be written): keep each report type's layout but make every prose field a list of cited sentences (cite-or-drop like the news card); the sentence evidence check replaces the data auditor; red team, cross-asset PM and IC chair stay as commentary (shown, logged, not the gate).
+- **WO-04 is now specified in full** in `docs/WORK_ORDERS.md` (D-46). Owner's choices: keep each report type's layout but make every prose field a list of cited sentences (cite-or-drop like the news card); the sentence evidence check replaces the data auditor; red team, cross-asset PM and IC chair stay as commentary (shown, logged, not the gate); forecast tables are opinions (cite + scoreable 'proved wrong if', else removed and counted); old reports stay visible with a banner; built as pipeline + rates first, the other six after the owner runs one real rates report. Nothing built yet.
+- This branch also merges PR #20's branch (`claude/admiring-ritchie-t8j3dv`: D-44, D-45, WO-06, the `.gitignore` line) with the doc conflicts resolved, so PR #20 and PR #21 can merge in either order.
+- Next: the owner merges (PR #20, then #21, or #21 alone, which contains #20); `git pull` + restart; then the Bulletin-removal proposal.
+
+### 2026-11-15 (end of day) — Claude (overseer): WO-03 merged, small follow-ups, credit interest
+- PR #19 (news card) merged by the owner. The owner has archived the `dispatch-umushroom` repo (D-37 complete).
+- `data/economic_calendar.json` was NOT in `.gitignore` although the brief said it was (the owner's `git status --short` listed it, which the update steps treat as "stop and ask"). Added, with its `.tmp`. It holds only FRED release dates.
+- **Credit is now decided (D-44):** high yield and distressed first, investment grade too; US, free data; market level and single names (CoreWeave was the spark, from genuine curiosity). Two steps — Markets data, then a report type after WO-04 — planned as WO-06. **Model change (D-45):** the owner will run out of the stronger model; the safeguards that survive it are written into `docs/WORK_ORDERS.md`. Nothing built yet.
+- Open follow-ups: idea cards still use the unaged freshness label (`marketContext()`), which the news card fixed for itself; the Morning Bulletin removal waits on the owner seeing a real news card.
 
 ### 2026-11-15 (late) — Claude (overseer) + Claude Opus 5.5 (builder): WO-02 merged, WO-03 news card built
 - WO-02 merged by the owner (PR #18; Codex found no issues). Owner still to `git pull` + restart the Mac.
@@ -200,7 +216,7 @@ In the owner's order of interest. **Propose and confirm before building each one
 - Browser check (headless Chromium, real server code): Journal and Research tabs load with no page error and no UMUSHROOM switch. **Not done:** no stored equity report was opened in the browser (none exists in the sandbox and generating one costs AI money) — the old-report case rests on a code search showing nothing reads `amdImplications`. Not verified live: Anthropic, FRED, Finnhub.
 - This branch also carries the docs-only commit from PR #17, so merging it lands #17 too.
 - Noticed, not changed: `server/engine/glossary.js` has an example naming Goldman Sachs as an AMD market maker (glossary text is allowed to stay under D-40; owner may still want it reworded).
-- Still open for the owner: archive the `dispatch-umushroom` repo on GitHub (D-37).
+- (Done later the same day: the owner archived the `dispatch-umushroom` repo.)
 - Next: Codex review of the WO-02 PR → owner merges → overseer launches the Opus 5.5 builder on WO-03.
 
 ### 2026-11-15 (evening) — Claude (overseer: WO-02 did not run; WO-03 spec corrected)
