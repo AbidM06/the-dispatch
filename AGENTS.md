@@ -120,7 +120,8 @@ server/routes/
                            POST /api/scenario/custom — custom shock with factor decomp
   import.js                POST /api/import/t212  — Trading 212 CSV → portfolio_snapshot.json
                            GET  /api/import/status
-  news.js                  GET /api/news — market headlines + economic calendar
+  news.js                  GET /api/news — market headlines + economic calendar (`?refresh=1` = the REFRESH
+                           button: refetch Finnhub unless < 60 s old; `fetchedAt` = when the headlines were fetched)
                            GET /api/news/calendar — earnings + economic events
                            GET /api/news/:ticker — company news + sentiment
                            POST /api/news/card | GET /api/news/cards | GET /api/news/cards/:id — news cards (WO-03)
@@ -278,7 +279,9 @@ data/                      portfolio_snapshot.json lives here (gitignored)
   input dated AFTER the previous card (a later headline or a later market observation). That is all code can enforce about
   "new and material".
 - **Failure (D-02, D-19)**: AI off, budget refusal, writer error or unreadable JSON → 503 `available: false` + plain reason,
-  nothing stored, gate B not called.
+  nothing stored, gate B not called. A refusal that comes AFTER an AI call already ran (repeated top story, unreadable JSON,
+  save failure) also carries `cost` — that attempt's receipt — and the News tab shows it in the unavailable box ("COST OF THIS
+  ATTEMPT"), so spend is never invisible. A refusal before any call has no `cost`.
 - **Card**: `{ id, headline{text,source,url,publishedAt,newsId}, whatHappened[], whatMoved[], whyItMatters[], sentiment[],
   whatWouldChangeIt[], whatToWatch[], removed{total, byReason}, check{status, reason?}, noExplanation, receipt, hash,
   integrity, generatedAt }`; sentences `{ text, basedOn[{ref,label,url,publisher,publishedAt,passage?}], tags[], checkReason? }`.

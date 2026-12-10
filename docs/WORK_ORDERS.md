@@ -236,7 +236,7 @@ wording beyond the labels named above.
 
 ---
 
-## WO-03 — News card · status: BUILT on `claude/admiring-ritchie-t8j3dv` (Opus 5.5 builder; 639 tests pass), PR open; NOT yet run against the live AI (D-35, D-38, D-41, D-43)
+## WO-03 — News card · status: MERGED (PR #19, 2026-11-15; 643 tests); NOT yet run against the live AI — the owner tests one card on the Mac (D-35, D-38, D-41, D-43)
 
 **Goal:** press a button on a headline and get a card that says what happened, what moved, why
 it matters and what to watch — where every sentence shows its evidence, and anything without
@@ -383,14 +383,294 @@ setting (e.g. a model override for the two roles). Out: the Morning Bulletin and
 providers, idea cards' behaviour, research reports, any FT or paywalled source, any rewrite
 loop, the Journal record view (WO-05).
 
-## WO-04 — Research reports on the same gate · status: queued
+## WO-04 — Research reports on the same gate · status: SPECIFIED 2026-12-10 (owner's choices: D-46); not started
 
-Every opinion in a report carries evidence ids; cite-or-drop in code; single-statement
-correction with code merge and a real re-check (replaces `REVISED_UNCHECKED`); the chair's
-15 scores become commentary, not the gate.
+**Goal:** a research report shows only sentences that rest on evidence, as the news card does.
+Every prose sentence cites supplied inputs or is removed and counted. Every opinion, including
+the AI's own forecast numbers, also carries a "proved wrong if" condition that code can score,
+and is logged automatically. Today's check pulls claims out of finished prose (Haiku extraction)
+and cannot point to the sentence a claim came from, so it cannot remove that sentence. That is
+the defect this order fixes.
+
+**Owner's choices (D-46):** keep each report type's layout, but every prose field becomes a list
+of cited sentences. The sentence evidence check **replaces the data auditor**. The red team,
+cross-asset PM and IC chair stay as **commentary** (shown and logged, never the gate). Forecast
+tables (scenarios, EPS, forecast charts, `estimates[]`) are **opinions**. Old stored reports stay
+visible with a label. Built in **two PRs**: the pipeline plus the rates report, then the other six.
+
+**Builder:** Claude Opus 5.5 (new logic, D-42). **Tests first by the overseer session** (D-45 §1),
+then the build in a separate session, then a cold review in a third.
+
+### What is reused (do not rebuild)
+- `server/inputs/registry.js`: `marketEvidence()` (`M:ID`, rates carry the move in bp),
+  `calendarEvidence()` (`C#`), `factsEvidence(macroCtx)` (`F:key`), `newsEvidence()` (`N#`).
+- `server/news/gates.js`: `readWriterReply()` (the API's `cited_text` passages become `W#`; never
+  the writer's own prose), `gateA()`, `checkPrompt()`, `applyVerdicts()`, `EXCLUDED_DOMAINS`
+  (no Financial Times, D-38). Generalise them where needed (for example a section list passed in
+  instead of the news card's fixed `SECTIONS`) and keep every news-card test green unchanged.
+- `callAgent(role, system, user, { search: true, withContent: true, blockedDomains })` from
+  `research/llm.js`. The draft of a gated type MUST use it: the passages only exist in the content
+  blocks. `fetchResearchReport`'s text-only path loses them.
+- **Register every new role explicitly (Codex review of PR #21).** `modelForRole()` falls back to
+  Haiku for a role it does not know, so an unregistered `draft` or `evidencecheck` would silently run
+  on Haiku (breaks D-19). Add both to `ROLE_DEFAULTS` as `models.sonnetModel()`, to `ROLE_ENV`
+  (`RESEARCH_DRAFT_MODEL`, `RESEARCH_EVIDENCE_CHECK_MODEL`) and to `ROLE_LABEL`; the returned-units
+  call uses the existing `lead` role (already Sonnet).
+- The receipt (`transport.runWithContext({ receipt })`), `macroContext` (D-20 refresh before every
+  report), `exhibits.js`, the report store, versions and the interrogation chat: unchanged.
+
+### The new graph (for a gated type)
+```
+refresh Markets (free) → inputs (code: F:, M:, C#)
+  → writer draft      callAgent("draft", …, search on, no max_uses, withContent)     Sonnet
+  → gate A            code, per sentence (gates.gateA)
+  → gate B            one call, each sentence with ITS OWN evidence only             Sonnet, role "evidencecheck"
+  → return the units  one call with ONLY the sentences gate B said NO to             Sonnet, role "lead"
+                      (each with its own evidence and the reason); code merges the
+                      replacements in place; ONLY the replacements go through gate A
+                      and gate B again (role "evidencecheck"). One round. A replacement
+                      that fails again is removed and counted. Passed text never changes.
+  → opinion check     code: condition valid (below), else removed
+  → PARALLEL commentary on the GATED report: red team (Opus) + cross-asset PM (Sonnet)
+  → IC chair          (Opus) commentary + its 15 scores, shown as "IC chair's view"
+  → log opinions      code, append-only (below)
+  → store             code
+```
+Removed from a gated type: claim extraction (Haiku), the data auditor, `leadAnalyst.revise()`,
+the gate-driven revision loop and `REVISED_UNCHECKED`. The claim ledger in the QA panel is
+built by code from the gated sentences: each sentence is a claim, and its status comes from
+gate A and gate B (`SUPPORTED`, `PARTLY_SUPPORTED`, `REMOVED:<reason>`, `NOT_CHECKED`). A
+failed reviewer (red team, PM, chair) is retried once and then shown `NOT_RUN`, as today
+(D-19), but it no longer changes whether the report is shown.
+
+**Status shown for a gated report** (replaces APPROVED / APPROVED WITH CAVEATS / REVISION
+REQUIRED): code-built counts, e.g. "41 sentences shown · 6 removed (3 no evidence, 2 not
+supported, 1 figure not in evidence) · 4 partly supported · 2 opinions logged". If gate B failed
+twice: "NOT CHECKED: <reason>" banner, every sentence tagged `not_checked`, as on the news card.
+
+### Sentences, opinions and conditions
+- **Sentence:** `{ text, basedOn: [ids], tags[], checkReason? }`. Same rules as the news card:
+  unknown id → removed; no id → removed; every figure must appear in one cited input's evidence
+  text; a STALE input is kept and tagged; `recommendation: true` from gate B → removed **unless the
+  sentence is an opinion** (opinions are allowed in reports; they need the condition below).
+- **Opinion**: the forecast itself is STRUCTURED, never free text (Codex review of PR #21: a
+  forecast level is new by definition, so the figure rule would reject every real forecast):
+  ```
+  { instrument: "M:ID", direction: "higher"|"lower", target: <number>, byDate: "YYYY-MM-DD",
+    rationale: [ sentence, … ],                 // why: ordinary sentences with basedOn
+    provedWrongIf: { comparator: "above"|"below", level: <number>, byDate: "YYYY-MM-DD" } }
+  ```
+  The line shown ("USD/JPY lower, target 140 by 2027-03-01 · proved wrong if above 155 by
+  2027-03-01") is **built by code** from these fields, so the model writes no sentence that
+  contains the forecast figures. `target` and `provedWrongIf.level` are the opinion's **declared
+  forecast values**: they are exempt from the figure check and are checked only by code:
+  `instrument` is in the Markets snapshot and not a prediction market; both levels are finite, in
+  that instrument's unit and within 50% of its current value (a units sanity bound, like D-20's);
+  `direction` agrees with `target` against the current value; the `provedWrongIf` level is on the
+  other side of the current value from the target; both dates are after today and at most 366 days
+  away. The **rationale sentences are ordinary sentences**: gate A (every figure in them must be in
+  their cited evidence, so an invented historical figure there is removed as usual) and gate B. Gate
+  B's question for a rationale sentence is unchanged ("does the evidence support this sentence?");
+  it is never asked whether the target will be reached. An opinion is kept only if its code checks
+  pass AND at least one rationale sentence survives both gates; otherwise it is removed and counted
+  (`no_scoreable_condition`, `no_supported_rationale`). Opinions are exempt from gate B's
+  `recommendation` removal. **Zero opinions is a valid report** (D-34).
+- **Forecast numbers are opinions** (D-46): a forecast row or chart point becomes one opinion. If it
+  cannot be tied to a Markets instrument (for example index EPS, which Markets does not carry), it is
+  removed and counted (`not_scoreable`). The section says "N forecasts removed: no Markets
+  instrument to score them against". It is never shown unscored.
+- **Logging (D-36):** each opinion that passes is appended to `data/report_opinions.jsonl`
+  (gitignored; memory-only in tests unless `REPORT_OPINIONS_PATH`), one line per opinion with
+  `reportId`, `reportType`, `generatedAt`, the opinion, its evidence labels, the instrument's value
+  and its source and time at generation, and a SHA-256 hash (sorted keys, like the Journal).
+  `GET /api/research/opinions` reads it and reports `integrity`. There is no edit or delete route.
+  Scoring is WO-05.
+
+### PR 1 — pipeline + the rates report
+
+Rates template, field by field (`providers/anthropic.js`; keep the JSON keys so the renderer
+keeps working, but change their shape):
+
+| Field today | Becomes | Kind |
+|---|---|---|
+| `title`, `subtitle` | one gated sentence each; if removed, the title is code-built ("Rates report · <date>") and the subtitle is left out | explanation |
+| `keyTakeaways[]`, `executiveSummary`, `thePuzzle`, `flowAnalysis`, `clientConversations` | lists of sentences | explanation |
+| `catalysts[]` | Two kinds (Codex review of PR #21: a name and date beside a cited detail were never checked). **Calendar catalyst:** the model gives only `{ ref: "C#", detail: sentence }`; the event name and date are **copied by code from that calendar entry**, never written by the model. **Searched catalyst** (not in the FRED calendar, e.g. a central-bank meeting): one sentence that names the event and its date, `basedOn` a `W#`, gated as a whole, so the date must appear in the cited passage (gate A) and gate B sees event, date and detail together. The `impact` enum (POSITIVE/NEGATIVE/MIXED) is **removed** because it is an unscoreable opinion | explanation |
+| `levelTargets[]` | opinions with `provedWrongIf` (USD/JPY → `M:USDJPY`, EUR/USD → `M:EURUSD`; US 10Y and 2s10s allowed as `M:US10Y`, `M:T10Y2Y`) | opinion |
+
+The prompt lists the input ids and their evidence lines (as the news card's writer prompt does),
+asks for JSON only, says that sentences without ids will be removed, and says that zero level
+targets is acceptable. It names no bank or person (D-40) and carries no example figures (WO-01).
+
+**Client** (`RpRates` and the shared report chrome):
+- Render sentence lists with evidence chips, STALE / PARTLY SUPPORTED / NOT CHECKED tags and a
+  removed-count line per section. Reuse the news card's `ncdSection` look; do not invent a new
+  style.
+- Show opinions in a "Views (scored)" table: instrument, view, proved wrong if, by date, value at
+  generation.
+- Show the red team, PM and chair outputs under "Commentary (not the gate)".
+- **Old reports** (no `evidenceGate` field) still render exactly as today, under a banner: "Made
+  before the evidence gate (Dec 2026): sentences were not individually checked." Nothing stored is
+  rewritten.
+
+**Cost:** expected roughly equal to today's run: the extraction and auditor calls are gone; gate
+B, at most one return-the-units call and at most one re-check are added. Not measured. The
+estimate (`estimateReport`) must ignore receipts from old-pipeline runs of a gated type (they have
+`auditor` / `extract` roles) and fall back to the stated assumption until real gated receipts exist.
+
+**Acceptance tests (overseer writes them first; mock `callAgent` as `tests/newsCard.test.js` does,
+plus one real-transport test like `tests/newsCardTransport.test.js`):**
+1. A rates sentence with no `basedOn` is removed and counted (`no_evidence`), and its text is
+   nowhere in the served report.
+2. A figure not in its cited evidence is removed (`figure_not_in_evidence`); "3.5" is supported by
+   "+3.50"; a timestamp's digits support nothing (the WO-03 lesson).
+3. Gate B sees each sentence with only its own evidence: never another sentence, the title or an
+   uncited input.
+4. Gate B `NO` → exactly those sentences go to the return-the-units call; the replacements are merged
+   at the same position; ONLY the replacements are re-checked; a passed sentence's text is
+   byte-identical before and after. A replacement that fails again is removed (`not_supported`).
+5. At most one return-the-units round, whatever happens.
+6. An opinion without a valid condition (unknown instrument, prediction market, a level off by more
+   than 50%, `direction` disagreeing with `target`, the proved-wrong level on the same side as the
+   target, a past date, more than 366 days out) is removed with its reason. A valid one is logged to
+   `report_opinions.jsonl` with a hash, and `GET /api/research/opinions` reports `intact`.
+6b. **A valid forecast whose target is in NO input survives** (target 140 on USD/JPY at 150 with a
+   supported rationale); **an invented historical figure in its rationale is removed**
+   (`figure_not_in_evidence`), and an opinion left with no surviving rationale is removed
+   (`no_supported_rationale`). The shown line is built by code from the fields.
+6c. **Catalysts:** a calendar catalyst shows the name and date from its `C#` entry even if the model
+   also wrote a different name or date (ignored); a searched catalyst whose cited passage exists but
+   does not contain its date is removed (`figure_not_in_evidence`); gate B is shown the whole
+   event/date/detail sentence.
+7. A report with zero opinions is stored and shown (no quota).
+8. `catalysts[].impact` is not in the prompt, the stored report or the renderer.
+9. No call with role `extract` or `auditor` is made for a rates report; red team, PM and chair run
+   on the gated text and their output is stored under `commentary`; a chair `REVISION_REQUIRED`
+   does not hide or block the report.
+10. Gate B failing twice (temporary error) → stored, every sentence `not_checked`, banner reason.
+11. The real-transport test: every call is on the receipt under its role; **the request `model` of
+    the draft, gate B and returned-units calls is `models.sonnetModel()`** (and follows
+    `RESEARCH_DRAFT_MODEL` / `RESEARCH_EVIDENCE_CHECK_MODEL` when set), never Haiku; the draft
+    request carries `blocked_domains: ["ft.com"]` and no `max_uses`; an ft.com citation supports
+    nothing.
+12. An old stored rates report (fixture without `evidenceGate`) is served unchanged and renders
+    with the banner.
+13. The other six types are untouched: their existing tests pass unchanged.
+14. No timer, schedule or page-load call is added (D-07).
+
+**Browser check:** a gated rates report from fixtures (labelled fixture data), day and night: chips,
+tags, removed counts, the Views table, Commentary, and the old-report banner.
+
+**Not verifiable in the cloud sandbox:** the real model following the sentence JSON shape; whether
+search citations line up with sentences in a long report; real cost. After PR 1 merges, **the owner
+generates one real rates report on the Mac** and reports what it shows: the receipt, the counts,
+and whether too much was removed. PR 2 starts only after that.
+
+### PR 2 — the other six types (macro, fx, thematic, equity, commodities, sector)
+The same rules, applied field by field. **Before PR 2 starts, the overseer writes the per-type
+field table** (as above for rates) **and shows it to the owner**, using what the real rates report
+showed. Known now:
+- fx `pairViews[]` → opinions on `M:<pair>`; `cbReactionFunctions[].stance` → explanation sentences
+  citing a `W#` passage from the bank's statement; `tradeBarbell` → opinions or removed.
+- equity / sector `scenarios` (bear/base/bull EPS and index levels) → opinions where an index is a
+  Markets instrument (`M:SPX`); EPS rows have no Markets instrument → removed and counted (D-46).
+  `estimates[]` the same way. `unverified[]` stays (it lists what could not be confirmed).
+- Hard-fail rules in `qualityGate.js` that are pure code (probabilities summing to 100, dangling
+  source ids) still run on the structured parts, and a failing table is removed and counted rather
+  than failing the report.
+
+### Scope
+In: the orchestrator path for gated types, the rates template, the gates' generalisation, the
+opinions log and route, the rates renderer and report chrome, the estimate rule, tests, AGENTS.md,
+HANDOFF, DECISIONS. Out: scoring opinions (WO-05), the credit report (WO-06 Part B), the
+interrogation chat (it keeps reading the stored report), batch mode beyond "it still runs" (it is
+off by default).
 
 ## WO-05 — Scoring, lessons ledger, the record · status: queued
 
 Score report opinions and red-team warnings the way idea cards are scored (D-18); build the
 lessons ledger already designed in D-14; one organised, append-only record view in the
 Journal tab, built for a live demo (D-36).
+
+## WO-06 — Credit · status: PLANNED, not started (D-44). Part A may start once the owner has seen a real news card; Part B waits for WO-04
+
+**Why:** the owner wants credit covered as its own subject: high yield and distressed first,
+investment grade too; US, free data; market level and single names (CoreWeave was the spark).
+
+### Part A — credit data in the Markets tab (free, no AI; a Sonnet-sized order)
+
+Add to `server/markets/instruments.js`, in a new group `credit` (move HYOAS, IGOAS, HYG, LQD
+into it; keep their ids so the Daily Brief, exhibits and saved ideas still resolve):
+
+- Spreads by rating (ICE BofA OAS series on FRED): BB, B, CCC-and-lower; AAA, AA, A, BBB.
+- Effective yield: US high yield, US investment grade.
+- Lending conditions: the Fed's loan officer survey (share of banks tightening standards on
+  business loans) and the business-loan delinquency rate — both quarterly; label the cadence.
+- Price proxies from Yahoo: one leveraged-loan fund, one more high-yield fund.
+- Two computed views, labelled computed (like 2s10s): **CCC − BB** (the distress gap) and
+  **HY − IG**. Use the existing compare/spread machinery; never fill a missing day.
+
+**Verify before building, on the owner's Mac (the sandbox cannot reach FRED):** each FRED
+series id exists and returns data; how much history FRED serves for the ICE BofA series (it
+may be limited to a few recent years — if so the 5Y chart option is hidden for them, not
+padded). A series that fails verification is left out and named in the PR, never substituted.
+
+Acceptance tests (write first): every new instrument has a source and a unit; a failed series
+is `stale` or missing, never invented; the two computed spreads refuse mixed units; the Brief's
+five series and `tests/reportExhibits.test.js` still pass with the group change; the news
+card's `whatMoved` shows the `credit` group in bp.
+
+Add the credit facts (BB, B, CCC, IG OAS) to `macroContext` so every report's verified block
+and the fact check can see them. Cost impact: none.
+
+### Part B — a credit report type in the Research tab (after WO-04)
+
+An eighth report type, `credit`, on the evidence gate from the start. Sections:
+
+1. **Where spreads are** — code-built from Part A (levels, change, the two computed gaps).
+2. **What is priced and why** — explanation sentences, cite-or-drop.
+3. **Stress and distress** — the CCC tier, lending standards, delinquencies; searched figures
+   (default rates, distressed ratio) allowed ONLY with an API-returned passage, labelled
+   "searched, not code-verified".
+4. **Names in focus** — single issuers the search evidence shows are most discussed or most
+   moved (no free feed ranks them; the section says so). Per name: what happened, the debt in
+   question, what the evidence says — every sentence cited. No rating, price, coupon or
+   maturity appears unless it is in a cited passage. Zero names is a valid result (D-34).
+5. **Opinions** — only with evidence, a "proved wrong if" condition scoreable against a
+   Markets instrument, and a record entry (the WO-04 / WO-05 rules).
+
+Open design question for the overseer who writes the full order: whether SEC EDGAR's free
+company-facts data (debt, cash, interest expense from filings) can serve as code-verified
+single-name fundamentals. Verify the endpoint, its terms and its freshness before specifying
+it; do not assume. Fixed exhibits: HY vs IG spread; CCC − BB; HYG vs LQD rebased.
+
+---
+
+## When the overseer changes model (D-45)
+
+The owner's allowance of the stronger model is limited. When the overseer and the builder are
+the same model, these stay mandatory, because they do not depend on which model runs them:
+
+1. **Tests first, by the overseer session.** The acceptance tests are written and shown to
+   FAIL before any build starts, and their header states the contract. The builder may not
+   loosen an assertion; it may fix test plumbing and must say so.
+2. **Two sessions, never one.** The session that builds does not review its own work. A fresh
+   session (same model is fine) reads the diff cold against the work order.
+3. **The overseer's checklist, every order:**
+   - Re-run `npm test` yourself; confirm the new tests fail on the previous commit.
+   - Read every changed line of any gate, check or prompt (not just the summary).
+   - Ask of each check: *what wrong thing could still pass?* Try one concrete bad input.
+     (2026-11-15: "up 9%" passed on the `09` of a timestamp — found only by trying it.)
+   - Ask of each decision in `docs/DECISIONS.md` the change touches: *is it enforced in code,
+     or only written down?* (Same day: the Financial Times exclusion was only written down.)
+   - Ask of each thing shown to the owner: *did it go through the gate, or around it?*
+     (Same day: the top-story reason went around it.)
+   - One browser check, both themes. Fixture data is labelled as fixture data.
+   - Write down what was NOT verified (live AI, live data) in the PR and in HANDOFF.
+4. **Codex reviews every PR** and the author verifies each finding before fixing it.
+5. **Spend the stronger model on design while it lasts**: a full work order per session, in a
+   fresh session (a long session re-reads its whole history on every turn and costs far more).
+   Order of value: WO-04, then WO-06 Part B, then WO-05. Part A and the bulletin removal do
+   not need it.
+6. **If a model is unsure, it says so and stops** — "not verified" is an acceptable result;
+   a confident guess is not (D-02).
