@@ -4,7 +4,7 @@
 > protocol). Newest entry at the top of the log. Keep "In progress" accurate — it is how
 > two models avoid editing the same thing.
 
-**Last updated:** 2026-11-15 · **by:** Claude (overseer) · **branch:** `claude/admiring-ritchie-t8j3dv`
+**Last updated:** 2026-12-10 · **by:** Claude · **branch:** `claude/jolly-wozniak-9gxprs`
 
 ---
 
@@ -41,6 +41,7 @@ Working and merged (PR #4, 2026-09-28):
 
 | Task | Agent | Branch | Status |
 |---|---|---|---|
+| Date-proof the last fixed-date Journal test (CI red since the clock passed the fixture's horizon) | Claude | `claude/jolly-wozniak-9gxprs` | PR open (draft); 643 tests pass. Needs Codex review, then owner merge |
 | WO-02 cleanup: remove the UMUSHROOM view, the equity AMD box, and named-bank personas in prompts (D-37, D-40) | Claude Sonnet 5.5 (builder, D-42), checked by the overseer | `claude/admiring-ritchie-t8j3dv` | **Merged** (PR #18, 2026-11-15; Codex found no issues). Owner to `git pull` + restart the Mac |
 | WO-03 news card: full spec in `docs/WORK_ORDERS.md` (D-41, D-43) | Claude Opus 5.5 (builder), checked by the overseer | `claude/admiring-ritchie-t8j3dv` | **Built**, PR open (draft); 639 tests pass. Needs Codex review, then owner merge + `git pull` + Mac restart. **Never run against the live AI**: the owner presses EXPLAIN on one headline on the Mac and reports the card and its receipt. The Morning Bulletin stays until then (D-41) |
 | **Evidence-gate programme** (D-33 to D-39): plan, decisions and work orders in `docs/WORK_ORDERS.md` | Claude (overseer) | — | PR #16 merged. The follow-up docs PR #17 (`claude/bold-babbage-isrzsv`) is contained in the WO-02 branch: merging the WO-02 PR also lands it |
@@ -164,6 +165,11 @@ In the owner's order of interest. **Propose and confirm before building each one
 ---
 
 ## Session log (newest first)
+
+### 2026-12-10 — Claude: CI red again from a fixed-date test
+- `npm test` on `main`: 642 pass, 1 fail — `journalTracking` "a prediction market that left the snapshot is still priced from the saved source". Same cause as WO-01 item 1: the idea is dated 2026-09-01 with a 42-day horizon and its history ends 2026-09-07, so on today's clock it reads `unavailable`. Server code is right; the test now pins `Date.now` to 2026-09-08 (restored in `finally`). No assertion changed. 643 pass.
+- PR #20 (docs + `.gitignore`, Codex found no issues twice) is still open for the owner to merge.
+- Owner reported on the Mac: News REFRESH and "Explain top story" do not seem to update, and the top-story path showed no cost. Being investigated with the owner (see the next entry when done).
 
 ### 2026-11-15 (late) — Claude (overseer) + Claude Opus 5.5 (builder): WO-02 merged, WO-03 news card built
 - WO-02 merged by the owner (PR #18; Codex found no issues). Owner still to `git pull` + restart the Mac.

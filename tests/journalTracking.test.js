@@ -305,6 +305,11 @@ describe("updateAll — end to end over the Journal and Markets history", () => 
   });
 
   test("a prediction market that left the snapshot is still priced from the saved source", async () => {
+    // Pin "now" inside the idea's 42-day horizon (created 2026-09-01; history ends 2026-09-07).
+    // On the real clock the horizon has passed and the history stops before it ends, so the
+    // idea correctly reads "unavailable" — the date, not the saved-source lookup, would fail.
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T12:00:00Z"));
+    try {
     const { journal, tracker, markets } = setup({});
     const calls = [];
     markets.getHistory.mockImplementation(async (id, tf, opts) => {
@@ -318,6 +323,7 @@ describe("updateAll — end to end over the Journal and Markets history", () => 
     const doc = await tracker.updateAll();
     expect(calls.find(c => c.id === "PM-fed-cut").source).toEqual({ provider: "polymarket", tokenId: "tok1" });
     expect(doc.entries[e.entryId].status).toBe("open");
+    } finally { Date.now.mockRestore(); }
   });
 
   test("dropLiveBar: a recent newest bar is held back; an old final bar is kept", () => {
