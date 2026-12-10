@@ -411,6 +411,11 @@ then the build in a separate session, then a cold review in a third.
 - `callAgent(role, system, user, { search: true, withContent: true, blockedDomains })` from
   `research/llm.js`. The draft of a gated type MUST use it: the passages only exist in the content
   blocks. `fetchResearchReport`'s text-only path loses them.
+- **Register every new role explicitly (Codex review of PR #21).** `modelForRole()` falls back to
+  Haiku for a role it does not know, so an unregistered `draft` or `evidencecheck` would silently run
+  on Haiku (breaks D-19). Add both to `ROLE_DEFAULTS` as `models.sonnetModel()`, to `ROLE_ENV`
+  (`RESEARCH_DRAFT_MODEL`, `RESEARCH_EVIDENCE_CHECK_MODEL`) and to `ROLE_LABEL`; the returned-units
+  call uses the existing `lead` role (already Sonnet).
 - The receipt (`transport.runWithContext({ receipt })`), `macroContext` (D-20 refresh before every
   report), `exhibits.js`, the report store, versions and the interrogation chat: unchanged.
 
@@ -448,12 +453,28 @@ twice: "NOT CHECKED: <reason>" banner, every sentence tagged `not_checked`, as o
   unknown id → removed; no id → removed; every figure must appear in one cited input's evidence
   text; a STALE input is kept and tagged; `recommendation: true` from gate B → removed **unless the
   sentence is an opinion** (opinions are allowed in reports; they need the condition below).
-- **Opinion:** `{ text, basedOn, provedWrongIf: { instrument: "M:ID", comparator: "above"|"below",
-  level: <number>, byDate: "YYYY-MM-DD" } }`. Code checks: `instrument` is in the Markets snapshot
-  and not a prediction market; `level` is a finite number in that instrument's unit, within 50% of
-  its current value (a units sanity bound, like D-20's); `byDate` is after today and at most 366
-  days away; `basedOn` passes gate A; the text passes gate B. Any failure → removed and counted
-  (`no_scoreable_condition`, or the gate's reason). **Zero opinions is a valid report** (D-34).
+- **Opinion**: the forecast itself is STRUCTURED, never free text (Codex review of PR #21: a
+  forecast level is new by definition, so the figure rule would reject every real forecast):
+  ```
+  { instrument: "M:ID", direction: "higher"|"lower", target: <number>, byDate: "YYYY-MM-DD",
+    rationale: [ sentence, … ],                 // why: ordinary sentences with basedOn
+    provedWrongIf: { comparator: "above"|"below", level: <number>, byDate: "YYYY-MM-DD" } }
+  ```
+  The line shown ("USD/JPY lower, target 140 by 2027-03-01 · proved wrong if above 155 by
+  2027-03-01") is **built by code** from these fields, so the model writes no sentence that
+  contains the forecast figures. `target` and `provedWrongIf.level` are the opinion's **declared
+  forecast values**: they are exempt from the figure check and are checked only by code:
+  `instrument` is in the Markets snapshot and not a prediction market; both levels are finite, in
+  that instrument's unit and within 50% of its current value (a units sanity bound, like D-20's);
+  `direction` agrees with `target` against the current value; the `provedWrongIf` level is on the
+  other side of the current value from the target; both dates are after today and at most 366 days
+  away. The **rationale sentences are ordinary sentences**: gate A (every figure in them must be in
+  their cited evidence, so an invented historical figure there is removed as usual) and gate B. Gate
+  B's question for a rationale sentence is unchanged ("does the evidence support this sentence?");
+  it is never asked whether the target will be reached. An opinion is kept only if its code checks
+  pass AND at least one rationale sentence survives both gates; otherwise it is removed and counted
+  (`no_scoreable_condition`, `no_supported_rationale`). Opinions are exempt from gate B's
+  `recommendation` removal. **Zero opinions is a valid report** (D-34).
 - **Forecast numbers are opinions** (D-46): a forecast row or chart point becomes one opinion. If it
   cannot be tied to a Markets instrument (for example index EPS, which Markets does not carry), it is
   removed and counted (`not_scoreable`). The section says "N forecasts removed: no Markets
@@ -474,7 +495,7 @@ keeps working, but change their shape):
 |---|---|---|
 | `title`, `subtitle` | one gated sentence each; if removed, the title is code-built ("Rates report · <date>") and the subtitle is left out | explanation |
 | `keyTakeaways[]`, `executiveSummary`, `thePuzzle`, `flowAnalysis`, `clientConversations` | lists of sentences | explanation |
-| `catalysts[]` | `{ catalyst, date, detail: sentence }`; the `impact` enum (POSITIVE/NEGATIVE/MIXED) is **removed** because it is an unscoreable opinion; a catalyst with a date must cite a `C#` or a `W#` | explanation |
+| `catalysts[]` | Two kinds (Codex review of PR #21: a name and date beside a cited detail were never checked). **Calendar catalyst:** the model gives only `{ ref: "C#", detail: sentence }`; the event name and date are **copied by code from that calendar entry**, never written by the model. **Searched catalyst** (not in the FRED calendar, e.g. a central-bank meeting): one sentence that names the event and its date, `basedOn` a `W#`, gated as a whole, so the date must appear in the cited passage (gate A) and gate B sees event, date and detail together. The `impact` enum (POSITIVE/NEGATIVE/MIXED) is **removed** because it is an unscoreable opinion | explanation |
 | `levelTargets[]` | opinions with `provedWrongIf` (USD/JPY → `M:USDJPY`, EUR/USD → `M:EURUSD`; US 10Y and 2s10s allowed as `M:US10Y`, `M:T10Y2Y`) | opinion |
 
 The prompt lists the input ids and their evidence lines (as the news card's writer prompt does),
@@ -509,17 +530,29 @@ plus one real-transport test like `tests/newsCardTransport.test.js`):**
    at the same position; ONLY the replacements are re-checked; a passed sentence's text is
    byte-identical before and after. A replacement that fails again is removed (`not_supported`).
 5. At most one return-the-units round, whatever happens.
-6. An opinion without a valid `provedWrongIf` (unknown instrument, prediction market, level off by
-   more than 50%, past date, more than 366 days out) is removed with its reason. A valid one is
-   logged to `report_opinions.jsonl` with a hash, and `GET /api/research/opinions` reports `intact`.
+6. An opinion without a valid condition (unknown instrument, prediction market, a level off by more
+   than 50%, `direction` disagreeing with `target`, the proved-wrong level on the same side as the
+   target, a past date, more than 366 days out) is removed with its reason. A valid one is logged to
+   `report_opinions.jsonl` with a hash, and `GET /api/research/opinions` reports `intact`.
+6b. **A valid forecast whose target is in NO input survives** (target 140 on USD/JPY at 150 with a
+   supported rationale); **an invented historical figure in its rationale is removed**
+   (`figure_not_in_evidence`), and an opinion left with no surviving rationale is removed
+   (`no_supported_rationale`). The shown line is built by code from the fields.
+6c. **Catalysts:** a calendar catalyst shows the name and date from its `C#` entry even if the model
+   also wrote a different name or date (ignored); a searched catalyst whose cited passage exists but
+   does not contain its date is removed (`figure_not_in_evidence`); gate B is shown the whole
+   event/date/detail sentence.
 7. A report with zero opinions is stored and shown (no quota).
 8. `catalysts[].impact` is not in the prompt, the stored report or the renderer.
 9. No call with role `extract` or `auditor` is made for a rates report; red team, PM and chair run
    on the gated text and their output is stored under `commentary`; a chair `REVISION_REQUIRED`
    does not hide or block the report.
 10. Gate B failing twice (temporary error) → stored, every sentence `not_checked`, banner reason.
-11. The real-transport test: every call is on the receipt under its role; the draft request carries
-    `blocked_domains: ["ft.com"]` and no `max_uses`; an ft.com citation supports nothing.
+11. The real-transport test: every call is on the receipt under its role; **the request `model` of
+    the draft, gate B and returned-units calls is `models.sonnetModel()`** (and follows
+    `RESEARCH_DRAFT_MODEL` / `RESEARCH_EVIDENCE_CHECK_MODEL` when set), never Haiku; the draft
+    request carries `blocked_domains: ["ft.com"]` and no `max_uses`; an ft.com citation supports
+    nothing.
 12. An old stored rates report (fixture without `evidenceGate`) is served unchanged and renders
     with the banner.
 13. The other six types are untouched: their existing tests pass unchanged.
