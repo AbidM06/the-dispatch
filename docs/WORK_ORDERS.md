@@ -383,11 +383,175 @@ setting (e.g. a model override for the two roles). Out: the Morning Bulletin and
 providers, idea cards' behaviour, research reports, any FT or paywalled source, any rewrite
 loop, the Journal record view (WO-05).
 
-## WO-04 — Research reports on the same gate · status: queued
+## WO-04 — Research reports on the same gate · status: SPECIFIED 2026-12-10 (owner's choices: D-46); not started
 
-Every opinion in a report carries evidence ids; cite-or-drop in code; single-statement
-correction with code merge and a real re-check (replaces `REVISED_UNCHECKED`); the chair's
-15 scores become commentary, not the gate.
+**Goal:** a research report shows only sentences that rest on evidence, as the news card does.
+Every prose sentence cites supplied inputs or is removed and counted. Every opinion, including
+the AI's own forecast numbers, also carries a "proved wrong if" condition that code can score,
+and is logged automatically. Today's check pulls claims out of finished prose (Haiku extraction)
+and cannot point to the sentence a claim came from, so it cannot remove that sentence. That is
+the defect this order fixes.
+
+**Owner's choices (D-46):** keep each report type's layout, but every prose field becomes a list
+of cited sentences. The sentence evidence check **replaces the data auditor**. The red team,
+cross-asset PM and IC chair stay as **commentary** (shown and logged, never the gate). Forecast
+tables (scenarios, EPS, forecast charts, `estimates[]`) are **opinions**. Old stored reports stay
+visible with a label. Built in **two PRs**: the pipeline plus the rates report, then the other six.
+
+**Builder:** Claude Opus 5.5 (new logic, D-42). **Tests first by the overseer session** (D-45 §1),
+then the build in a separate session, then a cold review in a third.
+
+### What is reused (do not rebuild)
+- `server/inputs/registry.js`: `marketEvidence()` (`M:ID`, rates carry the move in bp),
+  `calendarEvidence()` (`C#`), `factsEvidence(macroCtx)` (`F:key`), `newsEvidence()` (`N#`).
+- `server/news/gates.js`: `readWriterReply()` (the API's `cited_text` passages become `W#`; never
+  the writer's own prose), `gateA()`, `checkPrompt()`, `applyVerdicts()`, `EXCLUDED_DOMAINS`
+  (no Financial Times, D-38). Generalise them where needed (for example a section list passed in
+  instead of the news card's fixed `SECTIONS`) and keep every news-card test green unchanged.
+- `callAgent(role, system, user, { search: true, withContent: true, blockedDomains })` from
+  `research/llm.js`. The draft of a gated type MUST use it: the passages only exist in the content
+  blocks. `fetchResearchReport`'s text-only path loses them.
+- The receipt (`transport.runWithContext({ receipt })`), `macroContext` (D-20 refresh before every
+  report), `exhibits.js`, the report store, versions and the interrogation chat: unchanged.
+
+### The new graph (for a gated type)
+```
+refresh Markets (free) → inputs (code: F:, M:, C#)
+  → writer draft      callAgent("draft", …, search on, no max_uses, withContent)     Sonnet
+  → gate A            code, per sentence (gates.gateA)
+  → gate B            one call, each sentence with ITS OWN evidence only             Sonnet, role "evidencecheck"
+  → return the units  one call with ONLY the sentences gate B said NO to             Sonnet, role "lead"
+                      (each with its own evidence and the reason); code merges the
+                      replacements in place; ONLY the replacements go through gate A
+                      and gate B again (role "evidencecheck"). One round. A replacement
+                      that fails again is removed and counted. Passed text never changes.
+  → opinion check     code: condition valid (below), else removed
+  → PARALLEL commentary on the GATED report: red team (Opus) + cross-asset PM (Sonnet)
+  → IC chair          (Opus) commentary + its 15 scores, shown as "IC chair's view"
+  → log opinions      code, append-only (below)
+  → store             code
+```
+Removed from a gated type: claim extraction (Haiku), the data auditor, `leadAnalyst.revise()`,
+the gate-driven revision loop and `REVISED_UNCHECKED`. The claim ledger in the QA panel is
+built by code from the gated sentences: each sentence is a claim, and its status comes from
+gate A and gate B (`SUPPORTED`, `PARTLY_SUPPORTED`, `REMOVED:<reason>`, `NOT_CHECKED`). A
+failed reviewer (red team, PM, chair) is retried once and then shown `NOT_RUN`, as today
+(D-19), but it no longer changes whether the report is shown.
+
+**Status shown for a gated report** (replaces APPROVED / APPROVED WITH CAVEATS / REVISION
+REQUIRED): code-built counts, e.g. "41 sentences shown · 6 removed (3 no evidence, 2 not
+supported, 1 figure not in evidence) · 4 partly supported · 2 opinions logged". If gate B failed
+twice: "NOT CHECKED: <reason>" banner, every sentence tagged `not_checked`, as on the news card.
+
+### Sentences, opinions and conditions
+- **Sentence:** `{ text, basedOn: [ids], tags[], checkReason? }`. Same rules as the news card:
+  unknown id → removed; no id → removed; every figure must appear in one cited input's evidence
+  text; a STALE input is kept and tagged; `recommendation: true` from gate B → removed **unless the
+  sentence is an opinion** (opinions are allowed in reports; they need the condition below).
+- **Opinion:** `{ text, basedOn, provedWrongIf: { instrument: "M:ID", comparator: "above"|"below",
+  level: <number>, byDate: "YYYY-MM-DD" } }`. Code checks: `instrument` is in the Markets snapshot
+  and not a prediction market; `level` is a finite number in that instrument's unit, within 50% of
+  its current value (a units sanity bound, like D-20's); `byDate` is after today and at most 366
+  days away; `basedOn` passes gate A; the text passes gate B. Any failure → removed and counted
+  (`no_scoreable_condition`, or the gate's reason). **Zero opinions is a valid report** (D-34).
+- **Forecast numbers are opinions** (D-46): a forecast row or chart point becomes one opinion. If it
+  cannot be tied to a Markets instrument (for example index EPS, which Markets does not carry), it is
+  removed and counted (`not_scoreable`). The section says "N forecasts removed: no Markets
+  instrument to score them against". It is never shown unscored.
+- **Logging (D-36):** each opinion that passes is appended to `data/report_opinions.jsonl`
+  (gitignored; memory-only in tests unless `REPORT_OPINIONS_PATH`), one line per opinion with
+  `reportId`, `reportType`, `generatedAt`, the opinion, its evidence labels, the instrument's value
+  and its source and time at generation, and a SHA-256 hash (sorted keys, like the Journal).
+  `GET /api/research/opinions` reads it and reports `integrity`. There is no edit or delete route.
+  Scoring is WO-05.
+
+### PR 1 — pipeline + the rates report
+
+Rates template, field by field (`providers/anthropic.js`; keep the JSON keys so the renderer
+keeps working, but change their shape):
+
+| Field today | Becomes | Kind |
+|---|---|---|
+| `title`, `subtitle` | one gated sentence each; if removed, the title is code-built ("Rates report · <date>") and the subtitle is left out | explanation |
+| `keyTakeaways[]`, `executiveSummary`, `thePuzzle`, `flowAnalysis`, `clientConversations` | lists of sentences | explanation |
+| `catalysts[]` | `{ catalyst, date, detail: sentence }`; the `impact` enum (POSITIVE/NEGATIVE/MIXED) is **removed** because it is an unscoreable opinion; a catalyst with a date must cite a `C#` or a `W#` | explanation |
+| `levelTargets[]` | opinions with `provedWrongIf` (USD/JPY → `M:USDJPY`, EUR/USD → `M:EURUSD`; US 10Y and 2s10s allowed as `M:US10Y`, `M:T10Y2Y`) | opinion |
+
+The prompt lists the input ids and their evidence lines (as the news card's writer prompt does),
+asks for JSON only, says that sentences without ids will be removed, and says that zero level
+targets is acceptable. It names no bank or person (D-40) and carries no example figures (WO-01).
+
+**Client** (`RpRates` and the shared report chrome):
+- Render sentence lists with evidence chips, STALE / PARTLY SUPPORTED / NOT CHECKED tags and a
+  removed-count line per section. Reuse the news card's `ncdSection` look; do not invent a new
+  style.
+- Show opinions in a "Views (scored)" table: instrument, view, proved wrong if, by date, value at
+  generation.
+- Show the red team, PM and chair outputs under "Commentary (not the gate)".
+- **Old reports** (no `evidenceGate` field) still render exactly as today, under a banner: "Made
+  before the evidence gate (Dec 2026): sentences were not individually checked." Nothing stored is
+  rewritten.
+
+**Cost:** expected roughly equal to today's run: the extraction and auditor calls are gone; gate
+B, at most one return-the-units call and at most one re-check are added. Not measured. The
+estimate (`estimateReport`) must ignore receipts from old-pipeline runs of a gated type (they have
+`auditor` / `extract` roles) and fall back to the stated assumption until real gated receipts exist.
+
+**Acceptance tests (overseer writes them first; mock `callAgent` as `tests/newsCard.test.js` does,
+plus one real-transport test like `tests/newsCardTransport.test.js`):**
+1. A rates sentence with no `basedOn` is removed and counted (`no_evidence`), and its text is
+   nowhere in the served report.
+2. A figure not in its cited evidence is removed (`figure_not_in_evidence`); "3.5" is supported by
+   "+3.50"; a timestamp's digits support nothing (the WO-03 lesson).
+3. Gate B sees each sentence with only its own evidence: never another sentence, the title or an
+   uncited input.
+4. Gate B `NO` → exactly those sentences go to the return-the-units call; the replacements are merged
+   at the same position; ONLY the replacements are re-checked; a passed sentence's text is
+   byte-identical before and after. A replacement that fails again is removed (`not_supported`).
+5. At most one return-the-units round, whatever happens.
+6. An opinion without a valid `provedWrongIf` (unknown instrument, prediction market, level off by
+   more than 50%, past date, more than 366 days out) is removed with its reason. A valid one is
+   logged to `report_opinions.jsonl` with a hash, and `GET /api/research/opinions` reports `intact`.
+7. A report with zero opinions is stored and shown (no quota).
+8. `catalysts[].impact` is not in the prompt, the stored report or the renderer.
+9. No call with role `extract` or `auditor` is made for a rates report; red team, PM and chair run
+   on the gated text and their output is stored under `commentary`; a chair `REVISION_REQUIRED`
+   does not hide or block the report.
+10. Gate B failing twice (temporary error) → stored, every sentence `not_checked`, banner reason.
+11. The real-transport test: every call is on the receipt under its role; the draft request carries
+    `blocked_domains: ["ft.com"]` and no `max_uses`; an ft.com citation supports nothing.
+12. An old stored rates report (fixture without `evidenceGate`) is served unchanged and renders
+    with the banner.
+13. The other six types are untouched: their existing tests pass unchanged.
+14. No timer, schedule or page-load call is added (D-07).
+
+**Browser check:** a gated rates report from fixtures (labelled fixture data), day and night: chips,
+tags, removed counts, the Views table, Commentary, and the old-report banner.
+
+**Not verifiable in the cloud sandbox:** the real model following the sentence JSON shape; whether
+search citations line up with sentences in a long report; real cost. After PR 1 merges, **the owner
+generates one real rates report on the Mac** and reports what it shows: the receipt, the counts,
+and whether too much was removed. PR 2 starts only after that.
+
+### PR 2 — the other six types (macro, fx, thematic, equity, commodities, sector)
+The same rules, applied field by field. **Before PR 2 starts, the overseer writes the per-type
+field table** (as above for rates) **and shows it to the owner**, using what the real rates report
+showed. Known now:
+- fx `pairViews[]` → opinions on `M:<pair>`; `cbReactionFunctions[].stance` → explanation sentences
+  citing a `W#` passage from the bank's statement; `tradeBarbell` → opinions or removed.
+- equity / sector `scenarios` (bear/base/bull EPS and index levels) → opinions where an index is a
+  Markets instrument (`M:SPX`); EPS rows have no Markets instrument → removed and counted (D-46).
+  `estimates[]` the same way. `unverified[]` stays (it lists what could not be confirmed).
+- Hard-fail rules in `qualityGate.js` that are pure code (probabilities summing to 100, dangling
+  source ids) still run on the structured parts, and a failing table is removed and counted rather
+  than failing the report.
+
+### Scope
+In: the orchestrator path for gated types, the rates template, the gates' generalisation, the
+opinions log and route, the rates renderer and report chrome, the estimate rule, tests, AGENTS.md,
+HANDOFF, DECISIONS. Out: scoring opinions (WO-05), the credit report (WO-06 Part B), the
+interrogation chat (it keeps reading the stored report), batch mode beyond "it still runs" (it is
+off by default).
 
 ## WO-05 — Scoring, lessons ledger, the record · status: queued
 
